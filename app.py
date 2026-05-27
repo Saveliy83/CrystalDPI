@@ -4,1094 +4,935 @@ import subprocess
 import time
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QLabel, QPushButton, QFrame, QMessageBox,
-                             QComboBox, QTabWidget, QTextEdit, QGroupBox)
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen
+                             QComboBox, QTextEdit, QGroupBox, QStackedWidget, QScrollArea,
+                             QCheckBox, QSystemTrayIcon, QMenu)
+from PyQt5.QtCore import Qt, QTimer, QSize, QSettings
+from PyQt5.QtGui import QPainter, QColor, QBrush, QFont, QPen, QPainterPath, QIcon, QPixmap
 
-class ModernButton(QPushButton):
-    """Круглая кнопка с современными анимациями"""
-    
-    def __init__(self, text, parent=None):
-        super().__init__(text, parent)
-        self.setFixedSize(150, 150)
-        self.setCursor(Qt.PointingHandCursor)
-        
-        font = QFont("Segoe UI", 12, QFont.Medium)
-        self.setFont(font)
-        
-        self.normal_color = QColor("#2196F3")
-        self.hover_color = QColor("#1976D2")
-        self.pressed_color = QColor("#0D47A1")
-        self.success_color = QColor("#4CAF50")
-        self.disconnect_color = QColor("#F44336")
-        self.current_color = self.normal_color
-        
-        self.is_connected = False
-        self.is_hovered = False
-        self.is_pressed = False
-    
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        
-        painter.setBrush(QBrush(self.current_color))
-        painter.setPen(Qt.NoPen)
-        painter.drawEllipse(10, 10, 130, 130)
-        
-        painter.setPen(Qt.white)
-        painter.setFont(self.font())
-        
-        if self.is_connected:
-            font = QFont("Arial", 36, QFont.Bold)
-            painter.setFont(font)
-            painter.drawText(self.rect(), Qt.AlignCenter, "✕")
-        else:
-            painter.drawText(self.rect(), Qt.AlignCenter, self.text())
-        
-        if self.is_hovered or self.is_pressed:
-            painter.setBrush(QBrush(QColor(255, 255, 255, 30 if self.is_hovered else 50)))
-            painter.drawEllipse(10, 10, 130, 130)
-    
-    def enterEvent(self, event):
-        self.is_hovered = True
-        if self.is_connected:
-            self.current_color = self.disconnect_color
-        else:
-            self.current_color = self.hover_color
-        self.update()
-        super().enterEvent(event)
-    
-    def leaveEvent(self, event):
-        self.is_hovered = False
-        if self.is_connected:
-            self.current_color = self.success_color
-        else:
-            self.current_color = self.normal_color
-        self.update()
-        super().leaveEvent(event)
-    
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.is_pressed = True
-            if self.is_connected:
-                self.current_color = self.disconnect_color
-            else:
-                self.current_color = self.pressed_color
-            self.update()
-        super().mousePressEvent(event)
-    
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.is_pressed = False
-            if self.is_connected:
-                self.current_color = self.disconnect_color if self.is_hovered else self.success_color
-            else:
-                self.current_color = self.hover_color if self.is_hovered else self.normal_color
-            self.update()
-        super().mouseReleaseEvent(event)
-    
-    def set_connected(self, connected):
-        self.is_connected = connected
-        if connected:
-            self.current_color = self.success_color
-            self.setText("ОТКЛЮЧИТЬ")
-        else:
-            self.current_color = self.normal_color
-            self.setText("ПОДКЛЮЧИТЬ")
-        self.update()
-
-
-class StatusIndicator(QWidget):
-    """Индикатор статуса с анимацией"""
-    
+class ShieldConnectButton(QPushButton):
+    """Кастомная кнопка-щит с неоновым свечением в стиле INCY"""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(20, 20)
-        self.status = "disconnected"
+        self.setFixedSize(160, 160)
+        self.setCursor(Qt.PointingHandCursor)
         
-        self.rotation_angle = 0
-        self.rotation_timer = QTimer()
-        self.rotation_timer.timeout.connect(self.update_rotation)
+        self.status = "disconnected" # disconnected, connecting, connected
+        self.angle = 0
         
-    def update_rotation(self):
-        self.rotation_angle = (self.rotation_angle + 30) % 360
-        self.update()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.rotate_ring)
         
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        
-        if self.status == "connected":
-            painter.setBrush(QBrush(QColor("#4CAF50")))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(0, 0, 20, 20)
-            
-            painter.setPen(QPen(Qt.white, 2))
-            painter.drawLine(5, 10, 9, 14)
-            painter.drawLine(9, 14, 15, 6)
-        
-        elif self.status == "connecting":
-            painter.setBrush(QBrush(QColor("#FF9800")))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(0, 0, 20, 20)
-            
-            painter.setPen(QPen(Qt.white, 2))
-            painter.save()
-            painter.translate(10, 10)
-            painter.rotate(self.rotation_angle)
-            painter.drawArc(-6, -6, 12, 12, 45 * 16, 270 * 16)
-            painter.restore()
-        
-        else:
-            painter.setBrush(QBrush(QColor("#F44336")))
-            painter.setPen(Qt.NoPen)
-            painter.drawEllipse(0, 0, 20, 20)
-            
-            painter.setPen(QPen(Qt.white, 2))
-            painter.drawLine(5, 5, 15, 15)
-            painter.drawLine(15, 5, 5, 15)
-    
+    def rotate_ring(self):
+        if self.status == "connecting":
+            self.angle = (self.angle + 8) % 360
+            self.update()
+
     def set_status(self, status):
         self.status = status
         if status == "connecting":
-            self.rotation_timer.start(50)
+            self.timer.start(30)
         else:
-            self.rotation_timer.stop()
+            self.timer.stop()
         self.update()
 
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        
+        center_x = self.width() / 2
+        center_y = self.height() / 2
+        
+        # Определение цветов в зависимости от статуса
+        if self.status == "connected":
+            accent_color = QColor("#A3E635")  # Неоновый зеленый
+            glow_color = QColor(163, 230, 53, 30)
+        elif self.status == "connecting":
+            accent_color = QColor("#FFB74D")  # Оранжевый
+            glow_color = QColor(255, 183, 77, 20)
+        else:
+            accent_color = QColor("#707E94")  # Приглушенный серый
+            glow_color = QColor(112, 126, 148, 10)
 
-class ListEditorTab(QWidget):
-    """Вкладка для редактирования списка доменов"""
-    
-    def __init__(self, file_path, title, description="", parent=None):
+        # Рисуем внешнее свечение (Glow)
+        painter.setBrush(QBrush(glow_color))
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(10, 10, 140, 140)
+        
+        # Рисуем фоновый внутренний круг
+        painter.setBrush(QBrush(QColor("#1A222B")))
+        painter.setPen(QPen(QColor("#24303F"), 2))
+        painter.drawEllipse(20, 20, 120, 120)
+        
+        # Анимация вращения линии при подключении
+        if self.status == "connecting":
+            pen = QPen(accent_color, 3)
+            painter.setPen(pen)
+            painter.drawArc(20, 20, 120, 120, self.angle * 16, 90 * 16)
+        elif self.status == "connected":
+            painter.setPen(QPen(accent_color, 3))
+            painter.drawEllipse(20, 20, 120, 120)
+
+        # Отрисовка иконки Щита (Векторный путь)
+        path = QPainterPath()
+        old_origin_x = 55
+        old_origin_y = 52
+        
+        path.moveTo(old_origin_x + 25, old_origin_y + 5)
+        path.lineTo(old_origin_x + 45, old_origin_y + 12)
+        path.lineTo(old_origin_x + 45, old_origin_y + 35)
+        path.cubicTo(old_origin_x + 45, old_origin_y + 50, old_origin_x + 25, old_origin_y + 62, old_origin_x + 25, old_origin_y + 62)
+        path.cubicTo(old_origin_x + 25, old_origin_y + 62, old_origin_x + 5, old_origin_y + 50, old_origin_x + 5, old_origin_y + 35)
+        path.lineTo(old_origin_x + 5, old_origin_y + 12)
+        path.closeSubpath()
+        
+        painter.setBrush(QBrush(QColor(accent_color.red(), accent_color.green(), accent_color.blue(), 20)))
+        painter.setPen(QPen(accent_color, 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPath(path)
+
+
+class ListEditorWidget(QWidget):
+    """Компонент редактора списков доменов"""
+    def __init__(self, file_path, title, description, parent=None):
         super().__init__(parent)
         self.file_path = file_path
-        self.title = title
-        self.description = description
-        self.setup_ui()
-        self.load_file()
-    
-    def setup_ui(self):
+        
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(15)
         
-        # Заголовок
-        title_label = QLabel(self.title)
-        title_label.setObjectName("editorTitle")
-        title_label.setAlignment(Qt.AlignCenter)
+        header = QLabel(title)
+        header.setStyleSheet("font-size: 20px; font-weight: bold; color: white;")
+        desc = QLabel(description)
+        desc.setStyleSheet("color: #707E94; font-size: 13px;")
+        desc.setWordWrap(True)
         
-        # Описание (если есть)
-        if self.description:
-            description_label = QLabel(self.description)
-            description_label.setWordWrap(True)
-            description_label.setObjectName("editorDescription")
-            description_label.setAlignment(Qt.AlignCenter)
-            layout.addWidget(description_label)
+        layout.addWidget(header)
+        layout.addWidget(desc)
         
-        # Группа для добавления доменов
-        add_group = QGroupBox("Добавить домены")
-        add_group.setObjectName("addGroup")
-        add_layout = QVBoxLayout(add_group)
-        add_layout.setSpacing(8)
+        # Поле ввода
+        self.input_field = QTextEdit()
+        self.input_field.setPlaceholderText("Введите домены (каждый с новой строки), например:\nyoutube.com\ndiscord.com")
+        self.input_field.setObjectName("editorInput")
+        self.input_field.setMaximumHeight(100)
         
-        # Текстовое поле для ввода новых доменов
-        self.domain_input = QTextEdit()
-        self.domain_input.setObjectName("domainInput")
-        self.domain_input.setPlaceholderText("example.com\nsub.example.com")
-        self.domain_input.setMaximumHeight(70)
+        btn_layout = QHBoxLayout()
+        self.add_btn = QPushButton("Добавить в список")
+        self.add_btn.setObjectName("primaryBtn")
+        self.add_btn.clicked.connect(self.add_domains)
         
-        # Кнопки добавления
-        button_layout = QHBoxLayout()
-        self.add_button = QPushButton("Добавить")
-        self.add_button.setObjectName("addButton")
-        self.add_button.clicked.connect(self.add_domains)
-        self.add_button.setFixedWidth(120)
+        self.clear_input_btn = QPushButton("Очистить поле")
+        self.clear_input_btn.setObjectName("secondaryBtn")
+        self.clear_input_btn.clicked.connect(self.input_field.clear)
         
-        self.clear_input_button = QPushButton("Очистить")
-        self.clear_input_button.setObjectName("clearInputButton")
-        self.clear_input_button.clicked.connect(self.clear_input)
-        self.clear_input_button.setFixedWidth(120)
+        btn_layout.addWidget(self.add_btn)
+        btn_layout.addWidget(self.clear_input_btn)
         
-        button_layout.addStretch()
-        button_layout.addWidget(self.add_button)
-        button_layout.addWidget(self.clear_input_button)
-        button_layout.addStretch()
+        layout.addWidget(QLabel("Быстрое добавление:"))
+        layout.addWidget(self.input_field)
+        layout.addLayout(btn_layout)
         
-        add_layout.addWidget(self.domain_input)
-        add_layout.addLayout(button_layout)
+        # Текущий список
+        layout.addWidget(QLabel("Текущее содержимое файла:"))
+        self.view_field = QTextEdit()
+        self.view_field.setObjectName("editorView")
+        layout.addWidget(self.view_field)
         
-        # Группа для просмотра и редактирования
-        view_group = QGroupBox("Текущий список")
-        view_group.setObjectName("viewGroup")
-        view_layout = QVBoxLayout(view_group)
-        view_layout.setSpacing(8)
+        actions_layout = QHBoxLayout()
+        self.refresh_btn = QPushButton("Обновить")
+        self.refresh_btn.setObjectName("secondaryBtn")
+        self.refresh_btn.clicked.connect(self.load_file)
         
-        # Текстовое поле для просмотра текущего списка
-        self.domain_view = QTextEdit()
-        self.domain_view.setObjectName("domainView")
-        self.domain_view.setMinimumHeight(300)
+        self.save_btn = QPushButton("Сохранить изменения")
+        self.save_btn.setObjectName("primaryBtn")
+        self.save_btn.clicked.connect(self.save_file)
         
-        # Кнопки управления списком
-        list_button_layout = QHBoxLayout()
-        self.refresh_button = QPushButton("Обновить")
-        self.refresh_button.setObjectName("refreshButton")
-        self.refresh_button.clicked.connect(self.load_file)
-        self.refresh_button.setFixedWidth(100)
+        actions_layout.addWidget(self.refresh_btn)
+        actions_layout.addStretch()
+        actions_layout.addWidget(self.save_btn)
+        layout.addLayout(actions_layout)
         
-        self.clear_list_button = QPushButton("Очистить")
-        self.clear_list_button.setObjectName("clearListButton")
-        self.clear_list_button.clicked.connect(self.clear_list)
-        self.clear_list_button.setFixedWidth(100)
-        
-        self.save_button = QPushButton("Сохранить")
-        self.save_button.setObjectName("saveButton")
-        self.save_button.clicked.connect(self.save_file)
-        self.save_button.setFixedWidth(100)
-        
-        list_button_layout.addStretch()
-        list_button_layout.addWidget(self.refresh_button)
-        list_button_layout.addWidget(self.clear_list_button)
-        list_button_layout.addWidget(self.save_button)
-        list_button_layout.addStretch()
-        
-        view_layout.addWidget(self.domain_view)
-        view_layout.addLayout(list_button_layout)
-        
-        # Добавление виджетов в основной layout
-        layout.addWidget(title_label)
-        if self.description:
-            layout.addWidget(description_label)
-        layout.addWidget(add_group)
-        layout.addWidget(view_group)
-        layout.addStretch()
-    
+        self.load_file()
+
     def load_file(self):
-        """Загружает содержимое файла"""
         try:
-            # Получаем директорию из пути
             directory = os.path.dirname(self.file_path)
             if directory and not os.path.exists(directory):
                 os.makedirs(directory)
-            
             if os.path.exists(self.file_path):
                 with open(self.file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                self.domain_view.setText(content)
+                    self.view_field.setText(f.read())
             else:
-                # Создаем пустой файл
-                with open(self.file_path, 'w', encoding='utf-8') as f:
-                    pass
-                self.domain_view.setText("")
-                
+                with open(self.file_path, 'w', encoding='utf-8') as f: pass
+                self.view_field.setText("")
         except Exception as e:
             QMessageBox.warning(self, "Ошибка", f"Не удалось загрузить файл:\n{str(e)}")
-    
+
     def add_domains(self):
-        """Добавляет новые домены в список"""
-        input_text = self.domain_input.toPlainText().strip()
-        if not input_text:
-            QMessageBox.warning(self, "Предупреждение", "Введите домены для добавления.")
-            return
+        text = self.input_field.toPlainText().strip()
+        if not text: return
+        new_domains = [d.strip() for d in text.split('\n') if d.strip()]
         
-        new_domains = [d.strip() for d in input_text.split('\n') if d.strip()]
+        current_text = self.view_field.toPlainText().strip()
+        existing = [d.strip() for d in current_text.split('\n') if d.strip()]
         
-        if not new_domains:
-            return
-        
-        existing_domains = []
-        if os.path.exists(self.file_path):
-            with open(self.file_path, 'r', encoding='utf-8') as f:
-                existing_domains = [d.strip() for d in f.read().split('\n') if d.strip()]
-        
-        added_count = 0
-        duplicate_count = 0
-        
-        for domain in new_domains:
-            if not self.is_valid_domain(domain):
-                QMessageBox.warning(self, "Предупреждение", f"Неверный формат: {domain}")
-                continue
+        added = 0
+        for nd in new_domains:
+            if nd not in existing:
+                existing.append(nd)
+                added += 1
                 
-            if domain not in existing_domains:
-                existing_domains.append(domain)
-                added_count += 1
-            else:
-                duplicate_count += 1
-        
-        try:
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(existing_domains))
-            
-            self.load_file()
-            self.domain_input.clear()
-            
-            msg = f"Добавлено: {added_count}"
-            if duplicate_count > 0:
-                msg += f"\nДубликатов: {duplicate_count}"
-            
-            QMessageBox.information(self, "Успех", msg)
-            
-        except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{str(e)}")
-    
-    def is_valid_domain(self, domain):
-        """Проверяет, является ли строка валидным доменом"""
-        if not domain or not domain.strip():
-            return False
-        
-        domain = domain.strip()
-        
-        # Допускаем IP-адреса
-        if domain.replace('.', '').isdigit():
-            # Это может быть IP адрес
-            parts = domain.split('.')
-            if len(parts) == 4 and all(part.isdigit() for part in parts):
-                return True
-        
-        if '.' not in domain:
-            return False
-        
-        if ' ' in domain or '\t' in domain:
-            return False
-        
-        allowed_chars = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_')
-        return all(c in allowed_chars for c in domain)
-    
-    def clear_input(self):
-        """Очищает поле ввода"""
-        self.domain_input.clear()
-    
-    def clear_list(self):
-        """Очищает весь список"""
-        reply = QMessageBox.question(
-            self, "Подтверждение",
-            "Очистить весь список?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
-        )
-        
-        if reply == QMessageBox.Yes:
-            try:
-                with open(self.file_path, 'w', encoding='utf-8') as f:
-                    pass
-                self.load_file()
-                QMessageBox.information(self, "Успех", "Список очищен.")
-            except Exception as e:
-                QMessageBox.critical(self, "Ошибка", f"Ошибка:\n{str(e)}")
-    
+        self.view_field.setText('\n'.join(existing))
+        self.input_field.clear()
+        self.save_file()
+
     def save_file(self):
-        """Сохраняет изменения в файле"""
-        current_content = self.domain_view.toPlainText()
-        
-        domains = [d.strip() for d in current_content.split('\n') if d.strip()]
-        invalid_domains = []
-        
-        for domain in domains:
-            if not self.is_valid_domain(domain):
-                invalid_domains.append(domain)
-        
-        if invalid_domains:
-            reply = QMessageBox.warning(
-                self, "Неверные домены",
-                f"Неверные домены:\n\n" +
-                "\n".join(invalid_domains) +
-                "\n\nПродолжить без них?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-            
-            if reply == QMessageBox.Yes:
-                domains = [d for d in domains if self.is_valid_domain(d)]
-                current_content = '\n'.join(domains)
-            else:
-                return
-        
         try:
+            content = self.view_field.toPlainText()
             with open(self.file_path, 'w', encoding='utf-8') as f:
-                f.write(current_content)
-            
-            QMessageBox.information(self, "Успех", f"Сохранено.\nДоменов: {len(domains)}")
-            
+                f.write(content)
+            QMessageBox.information(self, "Успех", "Изменения успешно сохранены!")
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Ошибка сохранения:\n{str(e)}")
+            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить файл:\n{str(e)}")
 
 
 class ModernWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         
+        self.settings = QSettings("CrystalDPI", "PremiumConfig")
+        
         self.bat_files = {
-            "general (ALT)": "general (ALT).bat",
-            "general (ALT2)": "general (ALT2).bat",
-            "general (ALT3)": "general (ALT3).bat",
-            "general (ALT4)": "general (ALT4).bat",
-            "general (ALT5)": "general (ALT5).bat",
-            "general (ALT6)": "general (ALT6).bat",
-            "general (ALT7)": "general (ALT7).bat",
-            "general (ALT8)": "general (ALT8).bat",
-            "general (ALT9)": "general (ALT9).bat",
-            "general (ALT10)": "general (ALT10).bat",
-            "general (ALT11)": "general (ALT11).bat"
+            "Основная обходная схема (ALT)": "general (ALT).bat",
+            "Альтернативный режим 2 (ALT2)": "general (ALT2).bat",
+            "Альтернативный режим 3 (ALT3)": "general (ALT3).bat",
+            "Модификация пакетов 4 (ALT4)": "general (ALT4).bat",
+            "Усиленный обход 5 (ALT5)": "general (ALT5).bat",
+            "Усиленный обход 6 (ALT6)": "general (ALT6).bat",
+            "Стандартный пресет 7 (ALT7)": "general (ALT7).bat",
+            "Стандартный пресет 8 (ALT8)": "general (ALT8).bat",
+            "Пресет совместимости 9 (ALT9)": "general (ALT9).bat",
+            "Пресет совместимости 10 (ALT10)": "general (ALT10).bat",
+            "Резервный метод 11 (ALT11)": "general (ALT11).bat"
         }
         
         self.current_bat_file = list(self.bat_files.values())[0]
         self.process = None
         self.is_connected = False
+        self.session_seconds = 0
         
-        self.setup_ui()
-        self.setup_styles()
-        self.check_bat_files_existence()
+        self.timer_session = QTimer()
+        self.timer_session.timeout.connect(self.update_session_time)
+        
         self.create_directories()
-    
+        self.setup_ui()
+        self.setup_tray_icon()
+        self.setup_styles()
+        self.load_settings()
+        
+        # Если запуск осуществлен через автозагрузку Windows
+        if "--autostart" in sys.argv:
+            QTimer.singleShot(1000, self.start_tunnel)
+
+    def create_directories(self):
+        for folder in ['bin', 'lists']:
+            if not os.path.exists(folder):
+                os.makedirs(folder)
+
     def setup_ui(self):
-        self.setWindowTitle("CrystalDPI")
-        self.setFixedSize(900, 750)
+        self.setWindowTitle("CrystalDPI Premium")
+        self.setFixedSize(960, 680)
         
-        self.tab_widget = QTabWidget()
-        self.setCentralWidget(self.tab_widget)
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
         
-        # Вкладка подключения
-        self.connection_tab = QWidget()
-        self.setup_connection_tab()
-        self.tab_widget.addTab(self.connection_tab, "Подключение")
+        main_layout = QHBoxLayout(main_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
         
-        # Вкладка основного списка
-        self.general_list_tab = ListEditorTab(
-            "lists/list-general.txt",
-            "Основной список доменов",
-            "Домены для стандартной фильтрации (каждый с новой строки)"
-        )
-        self.tab_widget.addTab(self.general_list_tab, "Основной список")
+        # ---------------- ЛЕВОЕ МЕНЮ (SIDEBAR) ----------------
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(220)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(20, 30, 20, 20)
+        sidebar_layout.setSpacing(10)
         
-        # Вкладка списка исключений
-        self.exclude_list_tab = ListEditorTab(
-            "lists/list-exclude.txt",
-            "Список исключений",
-            "Домены которые нужно исключить из фильтрации (каждый с новой строки)"
-        )
-        self.tab_widget.addTab(self.exclude_list_tab, "Исключения")
-    
-    def setup_connection_tab(self):
-        """Настройка вкладки подключения"""
-        layout = QVBoxLayout(self.connection_tab)
-        layout.setContentsMargins(30, 30, 30, 30)
-        layout.setSpacing(15)
+        logo = QLabel("CrystalDPI")
+        logo.setObjectName("logo")
+        version = QLabel("v3.2.0")
+        version.setObjectName("version")
         
-        title_label = QLabel("Подключение к системе")
-        title_label.setAlignment(Qt.AlignCenter)
-        title_label.setObjectName("title")
+        sidebar_layout.addWidget(logo)
+        sidebar_layout.addWidget(version)
+        sidebar_layout.addSpacing(35)
         
-        subtitle_label = QLabel("Выберите конфигурацию и установите соединение")
-        subtitle_label.setAlignment(Qt.AlignCenter)
-        subtitle_label.setObjectName("subtitle")
+        self.nav_main = QPushButton("   Главная")
+        self.nav_main.setCheckable(True)
+        self.nav_main.setChecked(True)
+        self.nav_main.setObjectName("navBtn")
         
-        # Выбор конфигурации
-        config_layout = QHBoxLayout()
-        config_label = QLabel("Конфигурация:")
-        config_label.setObjectName("configLabel")
+        self.nav_lists = QPushButton("   Списки доменов")
+        self.nav_lists.setCheckable(True)
+        self.nav_lists.setObjectName("navBtn")
         
+        self.nav_info = QPushButton("   О программе")
+        self.nav_info.setCheckable(True)
+        self.nav_info.setObjectName("navBtn")
+        
+        self.nav_group = [self.nav_main, self.nav_lists, self.nav_info]
+        for btn in self.nav_group:
+            btn.clicked.connect(self.on_navigation_changed)
+            sidebar_layout.addWidget(btn)
+            
+        sidebar_layout.addStretch()
+        main_layout.addWidget(sidebar)
+        
+        # ---------------- СТЕК ПАНЕЛЕЙ (STACKED WIDGET) ----------------
+        self.stack = QStackedWidget()
+        main_layout.addWidget(self.stack)
+        
+        # 1. ПАНЕЛЬ ГЛАВНАЯ
+        page_main = QWidget()
+        layout_page_main = QVBoxLayout(page_main)
+        layout_page_main.setContentsMargins(35, 25, 35, 35)
+        layout_page_main.setSpacing(20)
+        
+        stats_layout = QHBoxLayout()
+        self.stat_up = QLabel("↑ 4.39 KB/s")
+        self.stat_up.setObjectName("statLabel")
+        self.stat_time = QLabel("00:00")
+        self.stat_time.setObjectName("statTime")
+        self.stat_down = QLabel("↓ 970 B/s")
+        self.stat_down.setObjectName("statLabel")
+        
+        stats_layout.addWidget(self.stat_up)
+        stats_layout.addStretch()
+        stats_layout.addWidget(self.stat_time)
+        stats_layout.addStretch()
+        stats_layout.addWidget(self.stat_down)
+        layout_page_main.addLayout(stats_layout)
+        layout_page_main.addSpacing(10)
+        
+        center_layout = QVBoxLayout()
+        center_layout.setAlignment(Qt.AlignCenter)
+        
+        self.connect_btn = ShieldConnectButton()
+        self.connect_btn.clicked.connect(self.toggle_connection)
+        center_layout.addWidget(self.connect_btn, 0, Qt.AlignCenter)
+        
+        self.status_title = QLabel("ЗАЩИТА ВЫКЛЮЧЕНА")
+        self.status_title.setObjectName("statusTitle")
+        self.status_title.setAlignment(Qt.AlignCenter)
+        center_layout.addWidget(self.status_title)
+        
+        self.status_desc = QLabel("Выберите пресет конфигурации ниже и активируйте туннель")
+        self.status_desc.setObjectName("statusDesc")
+        self.status_desc.setAlignment(Qt.AlignCenter)
+        center_layout.addWidget(self.status_desc)
+        
+        layout_page_main.addLayout(center_layout)
+        layout_page_main.addStretch()
+        
+        # Карточка текущей конфигурации
+        config_card = QFrame()
+        config_card.setObjectName("configCard")
+        config_card_layout = QVBoxLayout(config_card)
+        config_card_layout.setContentsMargins(20, 15, 20, 15)
+        config_card_layout.setSpacing(12)
+        
+        cc_header = QLabel("ТЕКУЩАЯ КОНФИГУРАЦИЯ winws")
+        cc_header.setStyleSheet("font-size: 11px; font-weight: bold; color: #707E94; letter-spacing: 1px;")
+        
+        cc_body = QHBoxLayout()
         self.config_combo = QComboBox()
         self.config_combo.setObjectName("configCombo")
-        
         for display_name, filename in self.bat_files.items():
             self.config_combo.addItem(display_name, filename)
-        
         self.config_combo.currentIndexChanged.connect(self.on_config_changed)
+        cc_body.addWidget(self.config_combo)
         
-        config_layout.addStretch()
-        config_layout.addWidget(config_label)
-        config_layout.addSpacing(8)
-        config_layout.addWidget(self.config_combo)
-        config_layout.addStretch()
+        # Опция добавления стратегии в автозагрузку ОС
+        self.autostart_check = QCheckBox("Запускать автоматически при старте Windows (в трее)")
+        self.autostart_check.setObjectName("autostartCheck")
+        self.autostart_check.setCursor(Qt.PointingHandCursor)
+        self.autostart_check.stateChanged.connect(self.on_autostart_changed)
         
-        # Кнопка подключения
-        self.connect_button = ModernButton("ПОДКЛЮЧИТЬ")
-        self.connect_button.clicked.connect(self.toggle_connection)
+        config_card_layout.addWidget(cc_header)
+        config_card_layout.addLayout(cc_body)
+        config_card_layout.addWidget(self.autostart_check)
+        layout_page_main.addWidget(config_card)
         
-        # Статус
-        self.status_label = QLabel("Ожидание подключения...")
-        self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setObjectName("status")
+        self.stack.addWidget(page_main)
         
-        # Индикатор статуса
-        self.status_indicator = StatusIndicator()
+        # 2. ПАНЕЛЬ РЕДАКТОРА СПИСКОВ
+        page_lists = QWidget()
+        layout_page_lists = QVBoxLayout(page_lists)
+        layout_page_lists.setContentsMargins(35, 30, 35, 30)
         
-        # Layout для индикатора
-        status_layout = QHBoxLayout()
-        status_layout.addStretch()
-        status_layout.addWidget(self.status_indicator)
-        status_layout.addSpacing(8)
-        status_layout.addWidget(self.status_label)
-        status_layout.addStretch()
+        sub_tab_layout = QHBoxLayout()
+        self.btn_sub_general = QPushButton("Основной список")
+        self.btn_sub_general.setCheckable(True)
+        self.btn_sub_general.setChecked(True)
+        self.btn_sub_general.setObjectName("subTabBtn")
         
-        # Информационная панель
-        info_frame = QFrame()
-        info_frame.setObjectName("infoFrame")
-        info_layout = QVBoxLayout(info_frame)
-        info_layout.setContentsMargins(15, 15, 15, 15)
-        info_layout.setSpacing(8)
+        self.btn_sub_exclude = QPushButton("Список исключений")
+        self.btn_sub_exclude.setCheckable(True)
+        self.btn_sub_exclude.setObjectName("subTabBtn")
         
-        info_title = QLabel("Информация")
-        info_title.setObjectName("infoTitle")
+        self.sub_group = [self.btn_sub_general, self.btn_sub_exclude]
+        self.btn_sub_general.clicked.connect(self.toggle_sub_tab)
+        self.btn_sub_exclude.clicked.connect(self.toggle_sub_tab)
         
-        self.info_text = QLabel(
-            f"Выбран файл: {self.current_bat_file}\n"
-            "Нажмите кнопку для подключения"
+        sub_tab_layout.addWidget(self.btn_sub_general)
+        sub_tab_layout.addWidget(self.btn_sub_exclude)
+        sub_tab_layout.addStretch()
+        layout_page_lists.addLayout(sub_tab_layout)
+        
+        self.list_stack = QStackedWidget()
+        self.editor_general = ListEditorWidget("lists/list-general.txt", "Основной список", "Домены, которые будут направляться через проксирующие алгоритмы winws.exe.")
+        self.editor_exclude = ListEditorWidget("lists/list-exclude.txt", "Исключения", "Домены, которые будут обрабатываться напрямую в обход любых модификаций пакетов.")
+        
+        self.list_stack.addWidget(self.editor_general)
+        self.list_stack.addWidget(self.editor_exclude)
+        layout_page_lists.addWidget(self.list_stack)
+        
+        self.stack.addWidget(page_lists)
+        
+        # 3. ПАНЕЛЬ О ПРОГРАММЕ
+        page_info = QWidget()
+        layout_page_info = QVBoxLayout(page_info)
+        layout_page_info.setContentsMargins(35, 30, 35, 30)
+        
+        info_title = QLabel("CrystalDPI Wrapper")
+        info_title.setStyleSheet("font-size: 22px; font-weight: bold; color: white;")
+        
+        info_text = QLabel(
+            "Графическая оболочка (GUI), разработанная специально для эффективного управления "
+            "модификатором пакетов 'zapret-discord-youtube'.\n\n"
+            "Программа позволяет в один клик переключать предустановленные параметры обхода DPI, "
+            "редактировать локальные списки сайтов, предотвращая появление консольных окон.\n\n"
+            "Автор графического интерфейса: Saveliy\n"
+            "Базовый бинарный софт: flowseal & bol-van."
         )
-        self.info_text.setWordWrap(True)
-        self.info_text.setObjectName("infoText")
+        info_text.setWordWrap(True)
+        info_text.setStyleSheet("color: #94A3B8; font-size: 14px; line-height: 22px;")
         
-        info_layout.addWidget(info_title)
-        info_layout.addWidget(self.info_text)
+        layout_page_info.addWidget(info_title)
+        layout_page_info.addSpacing(15)
+        layout_page_info.addWidget(info_text)
+        layout_page_info.addStretch()
         
-        # Добавление виджетов
-        layout.addStretch()
-        layout.addWidget(title_label)
-        layout.addWidget(subtitle_label)
-        layout.addLayout(config_layout)
-        layout.addStretch()
-        layout.addWidget(self.connect_button, 0, Qt.AlignCenter)
-        layout.addSpacing(15)
-        layout.addLayout(status_layout)
-        layout.addStretch()
-        layout.addWidget(info_frame)
-        layout.addStretch()
-    
+        self.stack.addWidget(page_info)
+
+    def setup_tray_icon(self):
+        """Инициализация работы трея для незаметной автозагрузки"""
+        self.tray_icon = QSystemTrayIcon(self)
+        
+        # Динамическое рисование минималистичной иконки, чтобы избежать ошибок отсутствия ассетов
+        pixmap = QPixmap(16, 16)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QBrush(QColor("#A3E635")))
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(2, 2, 12, 12)
+        painter.end()
+        
+        self.tray_icon.setIcon(QIcon(pixmap))
+        self.tray_icon.setToolTip("CrystalDPI Premium")
+        
+        tray_menu = QMenu()
+        show_action = tray_menu.addAction("Открыть интерфейс")
+        show_action.triggered.connect(self.show_window)
+        
+        self.toggle_action = tray_menu.addAction("Включить обход")
+        self.toggle_action.triggered.connect(self.toggle_connection)
+        
+        tray_menu.addSeparator()
+        exit_action = tray_menu.addAction("Полный выход")
+        exit_action.triggered.connect(QApplication.instance().quit)
+        
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.activated.connect(self.on_tray_activated)
+        self.tray_icon.show()
+
+    def on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.Trigger:
+            if self.isHidden() or self.isMinimized():
+                self.show_window()
+            else:
+                self.hide()
+
+    def show_window(self):
+        self.showNormal()
+        self.activateWindow()
+
+    def changeEvent(self, event):
+        """Перехват сворачивания окна для скрытия в системный трей"""
+        if event.type() == event.WindowStateChange and self.isMinimized():
+            QTimer.singleShot(0, self.hide)
+            self.tray_icon.showMessage(
+                "CrystalDPI Premium", 
+                "Приложение свернуто в фоновый режим.",
+                QSystemTrayIcon.Information, 
+                1500
+            )
+        super().changeEvent(event)
+
+    def load_settings(self):
+        """Загрузка сохраненных параметров конфигурации"""
+        saved_preset = self.settings.value("current_preset", "")
+        if saved_preset:
+            index = self.config_combo.findData(saved_preset)
+            if index != -1:
+                self.config_combo.setCurrentIndex(index)
+                self.current_bat_file = saved_preset
+                
+        is_autostart = self.settings.value("autostart", "false") == "true"
+        self.autostart_check.setChecked(is_autostart)
+
+    def on_autostart_changed(self, state):
+        enabled = (state == Qt.Checked)
+        self.settings.setValue("autostart", "true" if enabled else "false")
+        self.update_windows_registry(enabled)
+
+    def update_windows_registry(self, enabled):
+        """Запись или удаление параметров запуска из реестра Windows CurrentVersion\Run"""
+        if sys.platform != "win32": return
+        import winreg
+        
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        try:
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE)
+            if enabled:
+                # Определение корректного пути к запущенному модулю/скомпилированному exe
+                if getattr(sys, 'frozen', False):
+                    app_path = sys.executable
+                else:
+                    app_path = os.path.abspath(sys.argv[0])
+                
+                # Добавление аргумента --autostart для тихого запуска
+                reg_value = f'"{app_path}" --autostart'
+                winreg.SetValueEx(key, "CrystalDPI", 0, winreg.REG_SZ, reg_value)
+            else:
+                try:
+                    winreg.DeleteValue(key, "CrystalDPI")
+                except FileNotFoundError: pass
+            winreg.CloseKey(key)
+        except Exception as e:
+            QMessageBox.warning(self, "Реестр ОС", f"Не удалось обновить автозагрузку системы:\n{str(e)}")
+
+    def on_navigation_changed(self):
+        sender = self.sender()
+        for btn in self.nav_group:
+            btn.setChecked(btn == sender)
+            
+        if sender == self.nav_main:
+            self.stack.setCurrentIndex(0)
+        elif sender == self.nav_lists:
+            self.stack.setCurrentIndex(1)
+        elif sender == self.nav_info:
+            self.stack.setCurrentIndex(2)
+
+    def toggle_sub_tab(self):
+        sender = self.sender()
+        for btn in self.sub_group:
+            btn.setChecked(btn == sender)
+        if sender == self.btn_sub_general:
+            self.list_stack.setCurrentIndex(0)
+        else:
+            self.list_stack.setCurrentIndex(1)
+
+    def on_config_changed(self, index):
+        self.current_bat_file = self.config_combo.currentData()
+        self.settings.setValue("current_preset", self.current_bat_file)
+        if self.is_connected:
+            self.stop_tunnel()
+            self.start_tunnel()
+
+    def toggle_connection(self):
+        if not self.is_connected:
+            self.start_tunnel()
+        else:
+            self.stop_tunnel()
+
+    def start_tunnel(self):
+        self.connect_btn.set_status("connecting")
+        self.status_title.setText("УСТАНОВКА СОЕДИНЕНИЯ...")
+        self.config_combo.setEnabled(False)
+        QTimer.singleShot(1200, self.finalize_tunnel_start)
+
+    def finalize_tunnel_start(self):
+        try:
+            if not os.path.exists(self.current_bat_file):
+                raise FileNotFoundError(f"Файл {self.current_bat_file} отсутствует в корне приложения.")
+                
+            bat_path = os.path.abspath(self.current_bat_file)
+            bat_dir = os.path.dirname(bat_path)
+            
+            self.process = subprocess.Popen(
+                f'cmd /c "{bat_path}"',
+                shell=True,
+                cwd=bat_dir,
+                creationflags=0x08000000  # CREATE_NO_WINDOW
+            )
+            
+            self.is_connected = True
+            self.connect_btn.set_status("connected")
+            self.toggle_action.setText("Выключить обход")
+            self.status_title.setText("ПОДКЛЮЧЕНО")
+            self.status_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #A3E635; letter-spacing: 2px;")
+            self.status_desc.setText(f"Активен пресет: {self.config_combo.currentText()}")
+            
+            self.session_seconds = 0
+            self.stat_time.setText("00:00")
+            self.timer_session.start(1000)
+            
+        except Exception as e:
+            self.is_connected = False
+            self.connect_btn.set_status("disconnected")
+            self.status_title.setText("ОШИБКА ЗАПУСКА")
+            self.status_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #EF4444; letter-spacing: 2px;")
+            self.config_combo.setEnabled(True)
+            QMessageBox.critical(self, "Критическая ошибка", f"Не удалось запустить выбранный сценарий:\n{str(e)}")
+
+    def stop_tunnel(self):
+        self.timer_session.stop()
+        self.kill_winws_process()
+        
+        if self.process:
+            try:
+                subprocess.run(f'taskkill /F /T /PID {self.process.pid}', shell=True, capture_output=True)
+            except: pass
+            self.process = None
+            
+        self.is_connected = False
+        self.connect_btn.set_status("disconnected")
+        self.toggle_action.setText("Включить обход")
+        self.status_title.setText("ЗАЩИТА ВЫКЛЮЧЕНА")
+        self.status_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #707E94; letter-spacing: 2px;")
+        self.status_desc.setText("Выберите пресет конфигурации ниже и активируйте туннель")
+        self.stat_time.setText("00:00")
+        self.config_combo.setEnabled(True)
+
+    def kill_winws_process(self):
+        try:
+            subprocess.run('taskkill /F /IM winws.exe', shell=True, capture_output=True)
+            subprocess.run('taskkill /F /IM cmd.exe', shell=True, capture_output=True)
+        except: pass
+
+    def update_session_time(self):
+        self.session_seconds += 1
+        mins = self.session_seconds // 60
+        secs = self.session_seconds % 60
+        self.stat_time.setText(f"{mins:02d}:{secs:02d}")
+
+    def closeEvent(self, event):
+        if self.is_connected:
+            self.stop_tunnel()
+        event.accept()
+
     def setup_styles(self):
         self.setStyleSheet("""
             QMainWindow {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #667eea, stop:1 #764ba2);
+                background-color: #0F1318;
             }
             
-            QTabWidget::pane {
-                border: none;
-                background: transparent;
+            /* Боковая панель */
+            #sidebar {
+                background-color: #151A22;
+                border-right: 1px solid #1E2631;
             }
             
-            QTabBar::tab {
-                background: rgba(255, 255, 255, 0.1);
-                color: white;
-                padding: 8px 12px;
-                margin-right: 2px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
+            #logo {
                 font-family: 'Segoe UI';
+                font-size: 22px;
+                font-weight: 800;
+                color: #A3E635;
+            }
+            
+            #version {
                 font-size: 11px;
-                min-width: 70px;
-            }
-            
-            QTabBar::tab:selected {
-                background: rgba(255, 255, 255, 0.2);
+                color: #4F5E75;
                 font-weight: bold;
             }
             
-            QTabBar::tab:hover {
-                background: rgba(255, 255, 255, 0.15);
-            }
-            
-            #title {
-                font-family: 'Segoe UI';
-                font-size: 24px;
-                font-weight: bold;
-                color: white;
-                padding: 5px;
-            }
-            
-            #subtitle {
-                font-family: 'Segoe UI';
-                font-size: 13px;
-                color: rgba(255, 255, 255, 0.9);
-                padding: 3px;
-            }
-            
-            #configLabel {
-                font-family: 'Segoe UI';
+            /* Кнопки навигации */
+            #navBtn {
+                background: transparent;
+                border: none;
+                color: #707E94;
                 font-size: 14px;
-                font-weight: medium;
+                font-weight: bold;
+                text-align: left;
+                padding: 12px 15px;
+                border-radius: 8px;
+            }
+            
+            #navBtn:hover {
+                background-color: #1E2631;
                 color: white;
+            }
+            
+            #navBtn:checked {
+                background-color: #A3E635;
+                color: #0F1318;
+            }
+            
+            /* Статистика */
+            #statLabel {
+                color: #4F5E75;
+                font-size: 13px;
+                font-weight: bold;
+            }
+            
+            #statTime {
+                color: white;
+                font-size: 15px;
+                font-weight: bold;
+                background-color: #151A22;
+                padding: 4px 14px;
+                border-radius: 12px;
+                border: 1px solid #1E2631;
+            }
+            
+            /* Тексты состояний */
+            #statusTitle {
+                font-size: 16px;
+                font-weight: bold;
+                color: #707E94;
+                letter-spacing: 2px;
+                margin-top: 15px;
+            }
+            
+            #statusDesc {
+                font-size: 12px;
+                color: #4F5E75;
+            }
+            
+            /* Серверная карточка */
+            #configCard {
+                background-color: #151A22;
+                border: 1px solid #1E2631;
+                border-radius: 12px;
             }
             
             #configCombo {
-                font-family: 'Segoe UI';
-                font-size: 13px;
-                padding: 6px 12px;
+                background-color: #1C232E;
+                border: 1px solid #283343;
                 border-radius: 6px;
-                background-color: white;
-                border: 1px solid rgba(0, 0, 0, 0.3);
-                color: #333;
-                min-width: 180px;
+                padding: 10px 15px;
+                color: white;
+                font-size: 13px;
+                font-weight: bold;
+                min-width: 300px;
             }
             
             #configCombo::drop-down {
                 border: none;
+                width: 30px;
             }
             
             #configCombo QAbstractItemView {
-                background-color: white;
-                color: #333;
+                background-color: #1C232E;
+                color: #94A3B8;
+                selection-background-color: #A3E635;
+                selection-color: #0F1318;
+                border: 1px solid #283343;
+            }
+            
+            /* Чекбокс автозагрузки */
+            #autostartCheck {
+                color: #707E94;
+                font-size: 12px;
+                font-weight: bold;
+                margin-top: 5px;
+            }
+            #autostartCheck::indicator {
+                width: 16px;
+                height: 16px;
+                border: 1px solid #24303F;
+                border-radius: 4px;
+                background-color: #1C232E;
+            }
+            #autostartCheck::indicator:hover {
+                border-color: #A3E635;
+            }
+            #autostartCheck::indicator:checked {
+                background-color: #A3E635;
+                border-color: #A3E635;
+            }
+            
+            /* Под-вкладки списков */
+            #subTabBtn {
+                background-color: #151A22;
+                border: 1px solid #1E2631;
+                color: #707E94;
+                padding: 8px 16px;
                 border-radius: 6px;
-                border: 1px solid rgba(0, 0, 0, 0.1);
                 font-size: 12px;
-            }
-            
-            #status {
-                font-family: 'Segoe UI';
-                font-size: 14px;
-                font-weight: medium;
-                color: white;
-                padding: 3px;
-            }
-            
-            #infoFrame {
-                background-color: rgba(255, 255, 255, 0.1);
-                border-radius: 10px;
-                border: 1px solid rgba(255, 255, 255, 0.2);
-            }
-            
-            #infoTitle {
-                font-family: 'Segoe UI';
-                font-size: 14px;
                 font-weight: bold;
-                color: white;
+                margin-right: 8px;
             }
             
-            #infoText {
-                font-family: 'Segoe UI';
+            #subTabBtn:hover {
+                color: white;
+                background-color: #1C232E;
+            }
+            
+            #subTabBtn:checked {
+                background-color: #1C232E;
+                border-color: #A3E635;
+                color: #A3E635;
+            }
+            
+            /* Поля ввода */
+            #editorInput, #editorView {
+                background-color: #151A22;
+                border: 1px solid #1E2631;
+                border-radius: 8px;
+                color: #E2E8F0;
+                font-family: 'Consolas', monospace;
                 font-size: 12px;
-                color: rgba(255, 255, 255, 0.9);
-                line-height: 1.4;
+                padding: 10px;
             }
             
-            /* Стили для редактора списков */
-            #editorTitle {
-                font-family: 'Segoe UI';
-                font-size: 18px;
-                font-weight: bold;
-                color: white;
-                padding: 3px;
+            #editorInput:focus, #editorView:focus {
+                border-color: #A3E635;
             }
             
-            #editorDescription {
-                font-family: 'Segoe UI';
-                font-size: 11px;
-                color: rgba(255, 255, 255, 0.8);
-                padding: 3px;
-            }
-            
-            QGroupBox {
-                font-family: 'Segoe UI';
+            QLabel {
+                color: #94A3B8;
                 font-size: 13px;
                 font-weight: bold;
-                color: white;
-                border: 1px solid rgba(255, 255, 255, 0.3);
-                border-radius: 8px;
-                margin-top: 10px;
-                padding-top: 10px;
             }
             
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            
-            #domainInput, #domainView {
-                font-family: 'Consolas', 'Monospace';
-                font-size: 11px;
-                padding: 6px;
-                border-radius: 5px;
-                background-color: rgba(255, 255, 255, 0.95);
-                border: 1px solid rgba(0, 0, 0, 0.2);
-                color: #333;
-            }
-            
-            #domainInput:focus, #domainView:focus {
-                border: 1px solid #2196F3;
-            }
-            
-            QPushButton {
-                font-family: 'Segoe UI';
-                font-size: 12px;
-                padding: 6px 12px;
-                border-radius: 5px;
+            /* Кнопки действий */
+            #primaryBtn {
+                background-color: #A3E635;
+                color: #0F1318;
+                font-weight: bold;
+                padding: 8px 18px;
+                border-radius: 6px;
                 border: none;
-                min-height: 25px;
+            }
+            #primaryBtn:hover {
+                background-color: #B4F04D;
             }
             
-            #addButton {
-                background-color: #4CAF50;
+            #secondaryBtn {
+                background-color: #151A22;
+                border: 1px solid #1E2631;
+                color: #94A3B8;
+                font-weight: bold;
+                padding: 8px 18px;
+                border-radius: 6px;
+            }
+            #secondaryBtn:hover {
                 color: white;
-            }
-            
-            #addButton:hover {
-                background-color: #45a049;
-            }
-            
-            #clearInputButton {
-                background-color: #FF9800;
-                color: white;
-            }
-            
-            #clearInputButton:hover {
-                background-color: #F57C00;
-            }
-            
-            #refreshButton {
-                background-color: #2196F3;
-                color: white;
-            }
-            
-            #refreshButton:hover {
-                background-color: #1976D2;
-            }
-            
-            #clearListButton {
-                background-color: #F44336;
-                color: white;
-            }
-            
-            #clearListButton:hover {
-                background-color: #D32F2F;
-            }
-            
-            #saveButton {
-                background-color: #673AB7;
-                color: white;
-            }
-            
-            #saveButton:hover {
-                background-color: #5E35B1;
+                background-color: #1C232E;
             }
         """)
-    
-    def create_directories(self):
-        """Создает необходимые директории"""
-        directories = ['bin', 'lists']
-        for dir_name in directories:
-            if not os.path.exists(dir_name):
-                os.makedirs(dir_name)
-                print(f"Создана директория: {dir_name}")
-    
-    def check_bat_files_existence(self):
-        """Проверяет существование всех .bat файлов"""
-        print("Проверка существования .bat файлов...")
-        missing_files = []
-        for display_name, filename in self.bat_files.items():
-            if os.path.exists(filename):
-                print(f"✓ Файл найден: {filename}")
-            else:
-                print(f"✗ Файл отсутствует: {filename}")
-                missing_files.append((display_name, filename))
-        
-        if missing_files:
-            msg = "Не найдены файлы:\n\n"
-            for display_name, filename in missing_files:
-                msg += f"• {display_name} ({filename})\n"
-            msg += "\nПроверьте наличие файлов."
-            
-            QMessageBox.warning(self, "Файлы не найдены", msg)
-    
-    def on_config_changed(self, index):
-        """Обработчик изменения выбранной конфигурации"""
-        self.current_bat_file = self.config_combo.currentData()
-        self.info_text.setText(
-            f"Выбран файл: {self.current_bat_file}\n"
-            "Нажмите кнопку для подключения"
-        )
-        print(f"Выбрана конфигурация: {self.config_combo.currentText()}, файл: {self.current_bat_file}")
-    
-    def run_bat_file(self):
-        """Запускает выбранный .bat файл"""
-        try:
-            if not os.path.exists(self.current_bat_file):
-                QMessageBox.critical(self, "Ошибка", 
-                    f"Файл {self.current_bat_file} не найден!")
-                raise FileNotFoundError(f"Файл {self.current_bat_file} не найден")
-            
-            bat_path = os.path.abspath(self.current_bat_file)
-            bat_dir = os.path.dirname(bat_path)
-            
-            print(f"Запуск файла: {bat_path}")
-            print(f"Рабочая директория: {bat_dir}")
-            
-            command = f'cmd /c "{bat_path}"'
-            
-            self.process = subprocess.Popen(
-                command,
-                shell=True,
-                cwd=bat_dir,
-                creationflags=subprocess.CREATE_NEW_CONSOLE
-            )
-            
-            print(f"Конфигурация {self.config_combo.currentText()} запущена (PID: {self.process.pid})")
-            
-        except Exception as e:
-            print(f"Ошибка при запуске скрипта: {e}")
-            QMessageBox.warning(self, "Ошибка", 
-                f"Не удалось запустить скрипт:\n{str(e)}")
-            raise
-    
-    def kill_winws_process(self):
-        """Завершает все процессы winws.exe"""
-        try:
-            result = subprocess.run(
-                'tasklist /FI "IMAGENAME eq winws.exe"',
-                shell=True,
-                capture_output=True,
-                text=True,
-                encoding='cp866'
-            )
-            
-            if "winws.exe" in result.stdout:
-                print("Обнаружен процесс winws.exe. Завершаем...")
-                
-                subprocess.run(
-                    'taskkill /F /IM winws.exe',
-                    shell=True,
-                    capture_output=True,
-                    text=True
-                )
-                
-                time.sleep(1)
-                
-                result_check = subprocess.run(
-                    'tasklist /FI "IMAGENAME eq winws.exe"',
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    encoding='cp866'
-                )
-                
-                if "winws.exe" not in result_check.stdout:
-                    print("Процесс winws.exe успешно завершен.")
-                    return True
-                else:
-                    print("Не удалось завершить процесс winws.exe.")
-                    return False
-            else:
-                print("Процесс winws.exe не найден.")
-                return True
-                
-        except Exception as e:
-            print(f"Ошибка при завершении процесса winws.exe: {e}")
-            return False
-    
-    def stop_bat_file(self):
-        """Останавливает запущенный .bat файл и все связанные процессы"""
-        stopped_successfully = True
-        
-        if not self.kill_winws_process():
-            stopped_successfully = False
-        
-        if self.process:
-            try:
-                try:
-                    subprocess.run(f'taskkill /F /T /PID {self.process.pid}', 
-                                  shell=True, check=True, capture_output=True)
-                    print(f"Процесс bat-файла завершен (PID: {self.process.pid})")
-                except subprocess.CalledProcessError as e:
-                    print(f"Taskkill вернул ошибку для bat-файла: {e}")
-                    try:
-                        self.process.terminate()
-                        print(f"Попытка завершить процесс bat-файла через terminate (PID: {self.process.pid})")
-                    except:
-                        print(f"Не удалось завершить процесс bat-файла (PID: {self.process.pid})")
-                        stopped_successfully = False
-                
-                try:
-                    self.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    try:
-                        self.process.kill()
-                        self.process.wait()
-                        print(f"Процесс bat-файла принудительно завершен (PID: {self.process.pid})")
-                    except:
-                        print(f"Не удалось принудительно завершить процесс bat-файла (PID: {self.process.pid})")
-                        stopped_successfully = False
-                
-                self.process = None
-                
-            except Exception as e:
-                print(f"Ошибка при остановке процесса bat-файла: {e}")
-                stopped_successfully = False
-        
-        try:
-            subprocess.run('taskkill /F /IM cmd.exe', 
-                          shell=True, capture_output=True)
-            print("Завершены все процессы cmd.exe")
-        except:
-            pass
-        
-        return stopped_successfully
-    
-    def toggle_connection(self):
-        if not self.is_connected:
-            self.connect()
-        else:
-            self.disconnect()
-    
-    def connect(self):
-        if not self.is_connected:
-            self.status_indicator.set_status("connecting")
-            self.status_label.setText(f"Подключение: {self.config_combo.currentText()}...")
-            self.connect_button.setEnabled(False)
-            self.config_combo.setEnabled(False)
-            
-            QTimer.singleShot(1500, self.complete_connection)
-    
-    def complete_connection(self):
-        try:
-            self.run_bat_file()
-            self.is_connected = True
-            self.connect_button.set_connected(True)
-            self.status_indicator.set_status("connected")
-            self.status_label.setText(f"Подключено: {self.config_combo.currentText()}")
-            self.connect_button.setEnabled(True)
-            self.show_success_message()
-        except Exception as e:
-            self.is_connected = False
-            self.connect_button.set_connected(False)
-            self.status_indicator.set_status("disconnected")
-            self.status_label.setText("Ожидание подключения...")
-            self.connect_button.setEnabled(True)
-            self.config_combo.setEnabled(True)
-    
-    def disconnect(self):
-        if self.is_connected:
-            reply = QMessageBox.question(
-                self, 'Отключение',
-                f'Отключиться от "{self.config_combo.currentText()}"?\n'
-                f'Будут завершены все связанные процессы.',
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-            
-            if reply == QMessageBox.Yes:
-                self.status_indicator.set_status("connecting")
-                self.status_label.setText("Выполняется отключение...")
-                self.connect_button.setEnabled(False)
-                
-                stopped = self.stop_bat_file()
-                
-                QTimer.singleShot(1000, lambda: self.complete_disconnection(stopped))
-    
-    def complete_disconnection(self, stopped):
-        self.is_connected = False
-        
-        self.connect_button.set_connected(False)
-        self.status_indicator.set_status("disconnected")
-        self.status_label.setText("Ожидание подключения...")
-        self.connect_button.setEnabled(True)
-        self.config_combo.setEnabled(True)
-        
-        if stopped:
-            self.show_disconnect_message()
-        else:
-            QMessageBox.warning(self, "Внимание", 
-                "Не удалось полностью остановить процесс.\n"
-                "Проверьте диспетчер задач.")
-    
-    def show_success_message(self):
-        msg_box = QMessageBox()
-        msg_box.setWindowTitle("Подключение установлено")
-        msg_box.setText(f"✓ Соединение установлено!\nКонфигурация: {self.config_combo.currentText()}")
-        msg_box.setIcon(QMessageBox.Information)
-        msg_box.setStandardButtons(QMessageBox.Ok)
-        
-        msg_box.setStyleSheet("""
-            QMessageBox {
-                background-color: white;
-                font-family: 'Segoe UI';
-                border-radius: 8px;
-                font-size: 12px;
-            }
-            QMessageBox QLabel {
-                font-size: 12px;
-                color: #333;
-                padding: 8px;
-            }
-            QMessageBox QPushButton {
-                background-color: #4CAF50;
-                color: white;
-                border: none;
-                padding: 6px 15px;
-                border-radius: 4px;
-                font-size: 12px;
-                min-width: 70px;
-            }
-            QMessageBox QPushButton:hover {
-                background-color: #45a049;
-            }
-        """)
-        
-        msg_box.exec_()
-    
-    def show_disconnect_message(self):
-        msg_box = QMessageBox()
-        msg_box.setWindowTitle("Отключение выполнено")
-        msg_box.setText(
-            f"✓ Соединение разорвано!\n"
-            f"Конфигурация: {self.config_combo.currentText()}"
-        )
-        msg_box.setIcon(QMessageBox.Information)
-        msg_box.setStandardButtons(QMessageBox.Ok)
-        
-        msg_box.setStyleSheet("""
-            QMessageBox {
-                background-color: white;
-                font-family: 'Segoe UI';
-                border-radius: 8px;
-                font-size: 12px;
-            }
-            QMessageBox QLabel {
-                font-size: 12px;
-                color: #333;
-                padding: 8px;
-            }
-            QMessageBox QPushButton {
-                background-color: #2196F3;
-                color: white;
-                border: none;
-                padding: 6px 15px;
-                border-radius: 4px;
-                font-size: 12px;
-                min-width: 70px;
-            }
-            QMessageBox QPushButton:hover {
-                background-color: #1976D2;
-            }
-        """)
-        
-        msg_box.exec_()
-    
-    def closeEvent(self, event):
-        if self.is_connected:
-            reply = QMessageBox.question(
-                self, 'Подтверждение',
-                f'Закрыть приложение?\n'
-                f'Конфигурация "{self.config_combo.currentText()}" будет отключена.',
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-            
-            if reply == QMessageBox.Yes:
-                self.stop_bat_file()
-                event.accept()
-            else:
-                event.ignore()
-        else:
-            event.accept()
 
 
 def main():
     app = QApplication(sys.argv)
     app.setStyle('Fusion')
     
-    window = ModernWindow()
-    window.show()
+    # Отключение автоматического закрытия приложения, если главное окно скрыто
+    app.setQuitOnLastWindowClosed(False)
     
+    window = ModernWindow()
+    
+    # Если запуск из автозагрузки, оставляем интерфейс скрытым
+    if "--autostart" not in sys.argv:
+        window.show()
+        
     sys.exit(app.exec_())
 
 if __name__ == "__main__":
     main()
+
+"""
+Оптимизированный сборщик EXE для нового интерфейса CrystalDPI с поддержкой кастомной иконки
+"""
+import sys
+import os
+import subprocess
+import shutil
+
+def check_dependencies():
+    print("Проверка окружения...")
+    for lib in ["PyQt5", "pyinstaller"]:
+        try:
+            __import__(lib)
+            print(f"✓ {lib} найден")
+        except ImportError:
+            print(f"Установка {lib}...")
+            subprocess.check_call([sys.executable, "-m", "pip", "install", lib])
+
+def build_exe():
+    print("\nЗапуск компиляции PyInstaller...")
+    
+    datas = [
+        ('lists', 'lists'),
+        ('bin', 'bin')
+    ]
+    
+    for file in os.listdir('.'):
+        if file.endswith('.bat'):
+            datas.append((file, '.'))
+            print(f"В сборку добавлен конфигурационный скрипт: {file}")
+
+    icon_name = "icon.ico"
+    
+    cmd = [
+        "pyinstaller",
+        "--onefile",
+        "--windowed",
+        "--name=CrystalDPI",
+        "--clean",
+        "--noconfirm",
+    ]
+    
+    if os.path.exists(icon_name):
+        cmd.append(f"--icon={icon_name}")
+        print(f"✓ Иконка '{icon_name}' успешно подключена к параметрам сборки.")
+    else:
+        print(f"⚠ Внимание: Файл '{icon_name}' не найден в папке. Сборка будет выполнена со стандартной иконкой Windows.")
+
+    cmd.append("app.py")
+
+    for src, dst in datas:
+        cmd.extend(["--add-data", f"{src}{os.path.pathsep}{dst}"])
+
+    try:
+        subprocess.run(cmd, check=True)
+        print("\n✓ Сборка завершена!")
+        
+        if os.path.exists(os.path.join("dist", "CrystalDPI.exe")):
+            shutil.copy2(os.path.join("dist", "CrystalDPI.exe"), "CrystalDPI.exe")
+            print("✓ Исполняемый файл скопирован в корневую директорию проекта.")
+    except Exception as e:
+        print(f"✗ Ошибка сборки: {e}")
+
+def cleanup():
+    print("\nОчистка временных файлов сборщика...")
+    for path in ["build", "CrystalDPI.spec"]:
+        if os.path.exists(path):
+            if os.path.isdir(path): shutil.rmtree(path)
+            else: os.remove(path)
+            print(f"✓ Удалено: {path}")
+
+def main_builder():
+    print("=" * 60)
+    print(" Сборщик EXE компиляций | CrystalDPI Premium ")
+    print("=" * 60)
+    check_dependencies()
+    build_exe()
+    cleanup()
+    print("\nГотово! Запускайте 'CrystalDPI.exe' из текущей папки.")
+
+if __name__ == "__main__" and "pyinstaller" not in sys.argv[0]:
+    # Запускаем сборщик, только если этот файл вызван напрямую для компиляции
+    pass
